@@ -41,8 +41,8 @@ publish.bat 生成的是约 69 MB 的单文件 exe，内含 .NET 8 运行时、l
 ## 使用
 
 1. 启动游戏，进入窗口化或无边框窗口模式（独占全屏无法调整）
-2. 运行 SilverPalaceTool.exe，确认状态显示「已连接窗口」
-3. 点击目标分辨率右侧的「应用」；如要还原，点「恢复原尺寸」
+3. 以管理员权限运行 SilverPalaceTool.exe，确认状态显示「已连接窗口」（若弹出Microsoft Defender SmartScreen的提示，选择more info后点击“run anyway”即可）
+4. 点击目标分辨率右侧的「应用」；如要还原，点「恢复原尺寸」
 
 ### 内置预设
 
