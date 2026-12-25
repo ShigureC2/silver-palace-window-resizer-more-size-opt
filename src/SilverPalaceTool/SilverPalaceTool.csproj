@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -10,15 +10,18 @@
     <ApplicationIcon>..\..\Assets\ico\logo.ico</ApplicationIcon>
     <AssemblyName>SilverPalaceTool</AssemblyName>
     <RootNamespace>SilverPalaceTool</RootNamespace>
+    <Version>1.1.0</Version>
+    <!-- 默认使用 native/build.bat 的产物；也可用 -p:SilverPalaceNativeDll=... 指定已编译的 DLL。 -->
+    <SilverPalaceNativeDll Condition="'$(SilverPalaceNativeDll)' == ''">$(MSBuildThisFileDirectory)..\..\native\SilverPalaceWindow.dll</SilverPalaceNativeDll>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="..\..\Assets\ico\logo.png" Link="Assets/logo.png" />
     <Resource Include="..\..\Assets\ico\logo.ico" Link="Assets/logo.ico" />
-    <None Include="..\..\native\SilverPalaceWindow.dll" Link="SilverPalaceWindow.dll">
+    <None Include="$(SilverPalaceNativeDll)" Link="SilverPalaceWindow.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <EmbeddedResource Include="..\..\native\SilverPalaceWindow.dll"
+    <EmbeddedResource Include="$(SilverPalaceNativeDll)"
                       LogicalName="SilverPalace.Native.SilverPalaceWindow.dll" />
   </ItemGroup>
 

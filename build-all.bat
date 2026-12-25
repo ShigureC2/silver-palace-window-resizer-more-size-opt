@@ -6,7 +6,7 @@ call "%~dp0native\build.bat"
 if errorlevel 1 exit /b 1
 
 echo [2/2] Building WPF application...
-dotnet build "%~dp0src\SilverPalaceTool\SilverPalaceTool.csproj" -c Release
+dotnet build "%~dp0src\SilverPalaceTool\SilverPalaceTool.csproj" -c Release -p:RestoreIgnoreFailedSources=true
 if errorlevel 1 exit /b 1
 
 echo [OK] Output: %~dp0src\SilverPalaceTool\bin\Release\net8.0-windows\SilverPalaceTool.exe

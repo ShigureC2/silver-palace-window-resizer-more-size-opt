@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -10,24 +10,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace SilverPalaceTool;
-
-public sealed class ResolutionPreset
-{
-    public ResolutionPreset(string name, string label, string pixelSize, int width, int height)
-    {
-        Name = name;
-        Label = label;
-        PixelSize = pixelSize;
-        Width = width;
-        Height = height;
-    }
-
-    public string Name { get; }
-    public string Label { get; }
-    public string PixelSize { get; }
-    public int Width { get; }
-    public int Height { get; }
-}
 
 public partial class MainWindow : Window, INotifyPropertyChanged
 {
@@ -53,15 +35,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         InitializeComponent();
         DataContext = this;
 
-        Presets =
-        [
-            new ResolutionPreset("720p / HD", "高清", "1280 × 720", 1280, 720),
-            new ResolutionPreset("1080p / Full HD", "全高清", "1920 × 1080", 1920, 1080),
-            new ResolutionPreset("1440p / 2K QHD", "2K 四倍高清", "2560 × 1440", 2560, 1440),
-            new ResolutionPreset("2160p / 4K UHD", "4K 超高清", "3840 × 2160", 3840, 2160),
-            new ResolutionPreset("4320p / 8K UHD", "8K 超高清", "7680 × 4320", 7680, 4320),
-        ];
-
         LoadVersion();
         RefreshWindowState(silent: true);
 
@@ -72,7 +45,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Closed += (_, _) => _timer.Stop();
     }
 
-    public IReadOnlyList<ResolutionPreset> Presets { get; }
+    public IReadOnlyList<ResolutionGroup> ResolutionGroups => ResolutionCatalog.Groups;
+
+    public string CatalogSummary => $"共 {ResolutionCatalog.AllPresets.Count} 款 · 720p–4K · 按比例分组";
 
     public Brush StatusBrush
     {
@@ -121,7 +96,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         try
         {
             var versionPtr = NativeMethods.SP_GetVersion();
-            var version = Marshal.PtrToStringUni(versionPtr) ?? "1.0.0";
+            var version = Marshal.PtrToStringUni(versionPtr) ?? "1.1.0";
             VersionText = $"v{version} · C++ 模块已加载";
         }
         catch (Exception ex)
@@ -207,13 +182,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (ok)
             {
                 StatusBrush = OkBrush;
-                StatusMessage = $"已应用 {preset.Name} · {preset.PixelSize}";
+                StatusMessage = $"已应用 {preset.Name} · 客户区实测 {preset.PixelSize}";
                 RefreshWindowState(silent: true);
             }
             else
             {
                 StatusBrush = ErrorBrush;
                 StatusMessage = error.ToString();
+                // 失败时窗口可能已被系统截断，或已回滚；读数始终以当前真实客户区为准。
+                RefreshWindowState(silent: true);
             }
         }
         catch (Exception ex)

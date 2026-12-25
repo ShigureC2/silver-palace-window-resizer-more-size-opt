@@ -172,6 +172,90 @@ void GetCenteredPosition(HWND hwnd, int targetWidth, int targetHeight, int* x, i
     *y = (GetSystemMetrics(SM_CYSCREEN) - targetHeight) / 2;
 }
 
+/*
+ * 标准可缩放窗口的标题栏/边框会触发 Windows 的最大跟踪尺寸限制：客户区高度
+ * 可能被压到当前屏幕工作区附近。直接 SetWindowPos 无法越过这个限制。
+ *
+ * 这里仅在目标外框确实被限制时，短暂把窗口切为无边框的 WS_POPUP 样式，
+ * 让系统允许任意外框尺寸；按原始样式算好的目标外框调整到位后，立即恢复
+ * 原始样式。外框尺寸不变，恢复后非客户区重新占位，客户区正好是目标像素。
+ * 无论中途哪一步失败，都先恢复原始样式再返回，避免留下无边框窗口。
+ */
+bool ResizeUsingTemporaryPopup(
+    HWND hwnd,
+    int targetOuterWidth,
+    int targetOuterHeight,
+    int* actualWidth,
+    int* actualHeight,
+    DWORD* failureCode) {
+    *failureCode = ERROR_SUCCESS;
+    const LONG_PTR originalStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const LONG_PTR popupStyle =
+        (originalStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)) |
+        WS_POPUP | WS_CLIPSIBLINGS;
+
+    auto restoreStyle = [&]() -> DWORD {
+        SetLastError(0);
+        LONG_PTR previous = SetWindowLongPtrW(hwnd, GWL_STYLE, originalStyle);
+        if (previous == 0) {
+            const DWORD code = GetLastError();
+            if (code != 0) {
+                return code;
+            }
+        }
+        if (!SetWindowPos(
+                hwnd, NULL, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) {
+            return GetLastError();
+        }
+        return ERROR_SUCCESS;
+    };
+
+    SetLastError(0);
+    LONG_PTR previousStyle = SetWindowLongPtrW(hwnd, GWL_STYLE, popupStyle);
+    if (previousStyle == 0) {
+        const DWORD code = GetLastError();
+        if (code != 0) {
+            *failureCode = code;
+            return false;
+        }
+    }
+
+    if (!SetWindowPos(
+            hwnd, NULL, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) {
+        *failureCode = GetLastError();
+        restoreStyle();
+        return false;
+    }
+
+    int x = 0;
+    int y = 0;
+    GetCenteredPosition(hwnd, targetOuterWidth, targetOuterHeight, &x, &y);
+    if (!SetWindowPos(
+            hwnd, NULL, x, y, targetOuterWidth, targetOuterHeight,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+        *failureCode = GetLastError();
+        restoreStyle();
+        return false;
+    }
+
+    const DWORD restoreError = restoreStyle();
+    if (restoreError != ERROR_SUCCESS) {
+        *failureCode = restoreError;
+        return false;
+    }
+
+    RECT client = { 0 };
+    if (!GetClientRect(hwnd, &client)) {
+        *failureCode = GetLastError();
+        return false;
+    }
+    *actualWidth = static_cast<int>(client.right - client.left);
+    *actualHeight = static_cast<int>(client.bottom - client.top);
+    return true;
+}
+
 void RememberOriginalState(HWND hwnd) {
     if (g_saved.valid && g_saved.hwnd == hwnd) {
         return;
@@ -244,6 +328,12 @@ extern "C" BOOL SP_ApplyResolution(HWND hwnd, int width, int height, wchar_t* er
         return FALSE;
     }
 
+    WINDOWPLACEMENT previousPlacement = { 0 };
+    previousPlacement.length = sizeof(WINDOWPLACEMENT);
+    const bool hasPreviousPlacement = GetWindowPlacement(hwnd, &previousPlacement) != FALSE;
+    RECT previousWindowRect = { 0 };
+    const bool hasPreviousWindowRect = GetWindowRect(hwnd, &previousWindowRect) != FALSE;
+
     RememberOriginalState(hwnd);
 
     if (IsIconic(hwnd) || IsZoomed(hwnd)) {
@@ -255,6 +345,8 @@ extern "C" BOOL SP_ApplyResolution(HWND hwnd, int width, int height, wchar_t* er
 
     int targetWidth = static_cast<int>(target.right - target.left);
     int targetHeight = static_cast<int>(target.bottom - target.top);
+    const int requestedOuterWidth = targetWidth;
+    const int requestedOuterHeight = targetHeight;
 
     int x = 0;
     int y = 0;
@@ -309,6 +401,63 @@ extern "C" BOOL SP_ApplyResolution(HWND hwnd, int width, int height, wchar_t* er
         }
     }
 
+    /*
+     * 系统或游戏自身的窗口规则（例如最大跟踪尺寸受工作区限制）可能拒绝目标尺寸。
+     * 只有实际客户区确实等于请求值才报告成功，避免大分辨率“看似已应用”。
+     */
+    RECT finalClient = { 0 };
+    if (!GetClientRect(hwnd, &finalClient)) {
+        WriteLastError(error, errorCapacity, L"读取最终客户区尺寸失败", GetLastError());
+        return FALSE;
+    }
+
+    int finalWidth = static_cast<int>(finalClient.right - finalClient.left);
+    int finalHeight = static_cast<int>(finalClient.bottom - finalClient.top);
+    if (finalWidth != width || finalHeight != height) {
+        DWORD fallbackError = ERROR_SUCCESS;
+        if (ResizeUsingTemporaryPopup(
+                hwnd, requestedOuterWidth, requestedOuterHeight, &finalWidth, &finalHeight, &fallbackError) &&
+            finalWidth == width && finalHeight == height) {
+            UpdateWindow(hwnd);
+            g_cachedWindow = hwnd;
+            return TRUE;
+        }
+
+        /*
+         * 大尺寸未能精确落地时，回滚到本次点击之前的窗口状态，避免留下
+         * 被系统截断的半成品尺寸。已保留的“恢复原尺寸”快照不受影响。
+         */
+        bool rolledBack = false;
+        if (hasPreviousPlacement && hasPreviousWindowRect &&
+            SetWindowPlacement(hwnd, &previousPlacement) != FALSE) {
+            // 游戏也可能拦截恢复请求；只有窗口矩形确实回到操作前才算还原成功。
+            RECT restoredRect = { 0 };
+            if (GetWindowRect(hwnd, &restoredRect)) {
+                rolledBack =
+                    restoredRect.left == previousWindowRect.left &&
+                    restoredRect.top == previousWindowRect.top &&
+                    restoredRect.right == previousWindowRect.right &&
+                    restoredRect.bottom == previousWindowRect.bottom;
+            }
+        }
+        if (rolledBack) {
+            UpdateWindow(hwnd);
+        }
+
+        wchar_t message[SP_ERROR_MAX] = { 0 };
+        swprintf_s(
+            message,
+            SP_ERROR_MAX,
+            L"无法将客户区精确调整为 %d × %d，实际仅达到 %d × %d（目标可能超出显示器工作区，或被游戏窗口规则限制）；%s",
+            width,
+            height,
+            finalWidth,
+            finalHeight,
+            rolledBack ? L"已还原之前的窗口尺寸" : L"还原之前的窗口尺寸失败，请手动恢复");
+        WriteError(error, errorCapacity, message);
+        return FALSE;
+    }
+
     UpdateWindow(hwnd);
     g_cachedWindow = hwnd;
     return TRUE;
@@ -343,5 +492,5 @@ extern "C" void SP_ClearCache(void) {
 }
 
 extern "C" const wchar_t* SP_GetVersion(void) {
-    return L"1.0.0";
+    return L"1.1.0";
 }
